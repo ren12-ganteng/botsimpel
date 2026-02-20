@@ -1,0 +1,107 @@
+import axios from "axios"
+
+export default {
+  command: ["ttlive", "photolive", "ttphoto"],
+  
+  async execute(m, { conn, args }) {
+    if (args.length === 0) {
+      return m.reply("Kirim link TikTok live photo nya dong!\n\nContoh: .ttlive https://vt.tiktok.com/xxxxx")
+    }
+
+    const url = args[0]
+    
+    if (!url.includes("tiktok.com")) {
+      return m.reply("Link nya bukan dari TikTok bro!")
+    }
+
+    await m.reply("⏳ Tunggu bentar, lagi download live photo...")
+
+    try {
+      // API 1: Tiklydown
+      const api1 = `https://api.tiklydown.eu.org/api/download?url=${encodeURIComponent(url)}`
+      
+      const response = await axios.get(api1, { timeout: 20000 })
+      const data = response.data
+
+      // Cek apakah ada video (live photo = video pendek)
+      if (data.video?.download_url) {
+        const videoUrl = data.video.download_url
+        const videoBuffer = await axios.get(videoUrl, { responseType: 'arraybuffer', timeout: 30000 })
+
+        const caption = `*TIKTOK LIVE PHOTO*
+
+📝 Title: ${data.title || "Tidak ada judul"}
+👤 Author: ${data.author?.nickname || "Unknown"}
+⏱️ Duration: ${data.duration || "Unknown"}s
+🎵 Music: ${data.music || "Unknown"}
+
+_Download by Bot_`
+
+        // Kirim sebagai video (bukan GIF biar ada sound)
+        await conn.sendMessage(m.chat, {
+          video: Buffer.from(videoBuffer.data),
+          caption: caption,
+          mimetype: "video/mp4"
+        }, { quoted: m })
+
+        return
+      }
+
+    } catch (err1) {
+      console.log("API 1 gagal:", err1.message)
+    }
+
+    // Fallback API 2: TikWM
+    try {
+      const api2 = `https://api.tikwm.com/api/?url=${encodeURIComponent(url)}`
+      const res2 = await axios.get(api2, { timeout: 20000 })
+      
+      if (res2.data?.data?.play) {
+        const videoUrl = res2.data.data.play
+        const videoBuffer = await axios.get(videoUrl, { responseType: 'arraybuffer', timeout: 30000 })
+        
+        const caption = `*TIKTOK LIVE PHOTO*
+
+📝 Title: ${res2.data.data.title || "Tidak ada judul"}
+👤 Author: ${res2.data.data.author?.nickname || "Unknown"}
+⏱️ Duration: ${res2.data.data.duration || "Unknown"}s
+
+_Download by Bot_`
+
+        await conn.sendMessage(m.chat, {
+          video: Buffer.from(videoBuffer.data),
+          caption: caption,
+          mimetype: "video/mp4"
+        }, { quoted: m })
+        
+        return
+      }
+    } catch (err2) {
+      console.log("API 2 gagal:", err2.message)
+    }
+
+    // Fallback API 3: Neoxr
+    try {
+      const api3 = `https://api.neoxr.eu/api/tiktok?url=${encodeURIComponent(url)}`
+      const res3 = await axios.get(api3, { timeout: 20000 })
+      
+      if (res3.data?.data?.video) {
+        const videoUrl = res3.data.data.video
+        const videoBuffer = await axios.get(videoUrl, { responseType: 'arraybuffer', timeout: 30000 })
+        
+        await conn.sendMessage(m.chat, {
+          video: Buffer.from(videoBuffer.data),
+          caption: "✅ Live photo berhasil didownload!",
+          mimetype: "video/mp4"
+        }, { quoted: m })
+        
+        return
+      }
+    } catch (err3) {
+      console.log("API 3 gagal:", err3.message)
+    }
+
+    // Semua API gagal
+    m.reply("❌ Gagal download live photo!\n\nSemua API lagi bermasalah. Coba:\n1. Link lain\n2. Tunggu beberapa menit\n3. Pastikan link TikTok valid")
+  }
+}

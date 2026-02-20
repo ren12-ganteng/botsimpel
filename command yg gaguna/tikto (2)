@@ -1,0 +1,150 @@
+import axios from "axios"
+import * as cheerio from "cheerio"
+import fs from "fs"
+import path from "path"
+
+const CACHE_DIR = "./cache_tt"
+
+if (!fs.existsSync(CACHE_DIR)) {
+  fs.mkdirSync(CACHE_DIR)
+}
+
+function makeFileName(url, ext) {
+  return path.join(
+    CACHE_DIR,
+    "tt_" + Buffer.from(url).toString("base64").slice(0, 20) + "." + ext
+  )
+}
+
+async function savetikDl(url) {
+  const res = await axios.post(
+    "https://savetik.co/api/ajaxSearch",
+    new URLSearchParams({ q: url, lang: "id" }).toString(),
+    {
+      headers: {
+        "User-Agent": "Mozilla/5.0",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-Requested-With": "XMLHttpRequest",
+        Origin: "https://savetik.co",
+        Referer: "https://savetik.co/id1",
+      },
+      timeout: 20000,
+    }
+  )
+
+  const $ = cheerio.load(res.data?.data || "")
+
+  return {
+    title: $("h3").first().text().trim() || null,
+    mp4_hd: $('a:contains("HD")').attr("href") || null,
+    mp4: $('a:contains("MP4")').not(':contains("HD")').attr("href") || null,
+    mp3: $('a:contains("MP3")').attr("href") || null,
+    img: $('a[href*=".jpg"], a[href*=".jpeg"], a[href*=".png"], a[href*=".webp"]')
+      .map((_, e) => $(e).attr("href"))
+      .get(),
+  }
+}
+
+export default {
+  command: ["tiktok", "tt", "ttdl"],
+
+  async execute(m, { conn, args }) {
+    const url = args[0]
+    if (!url) return m.reply("Contoh:\n.tt <link tiktok>")
+
+    await conn.sendMessage(m.chat, {
+      react: { text: "⏳", key: m.key },
+    })
+
+    try {
+      const data = await savetikDl(url)
+
+      if (!data.mp4 && !data.mp4_hd && !data.mp3 && data.img.length === 0)
+        throw new Error("Media tidak ditemukan!")
+
+      let caption = data.title ? `*${data.title}*\n\n` : ""
+      caption += "📥 TikTok Downloader"
+
+      // ================= VIDEO =================
+      if (data.mp4_hd || data.mp4) {
+        const videoUrl = data.mp4_hd || data.mp4
+        const videoPath = makeFileName(videoUrl, "mp4")
+
+        if (!fs.existsSync(videoPath)) {
+          const videoRes = await axios.get(videoUrl, {
+            responseType: "arraybuffer",
+            timeout: 30000,
+          })
+          fs.writeFileSync(videoPath, videoRes.data)
+        }
+
+        await conn.sendMessage(
+          m.chat,
+          { video: fs.readFileSync(videoPath), caption },
+          { quoted: m }
+        )
+      }
+
+      // ================= SLIDESHOW =================
+      else if (data.img.length > 0) {
+        for (let i = 0; i < data.img.length; i++) {
+          const imgUrl = data.img[i]
+          const imgPath = makeFileName(imgUrl, "jpg")
+
+          if (!fs.existsSync(imgPath)) {
+            const imgRes = await axios.get(imgUrl, {
+              responseType: "arraybuffer",
+              timeout: 20000,
+            })
+            fs.writeFileSync(imgPath, imgRes.data)
+          }
+
+          await conn.sendMessage(
+            m.chat,
+            {
+              image: fs.readFileSync(imgPath),
+              caption: i === 0 ? caption : "",
+            },
+            { quoted: m }
+          )
+
+          if (i < data.img.length - 1)
+            await new Promise(r => setTimeout(r, 700))
+        }
+      }
+
+      // ================= AUDIO =================
+      if (data.mp3) {
+        const audioPath = makeFileName(data.mp3, "mp3")
+
+        if (!fs.existsSync(audioPath)) {
+          const audioRes = await axios.get(data.mp3, {
+            responseType: "arraybuffer",
+            timeout: 20000,
+          })
+          fs.writeFileSync(audioPath, audioRes.data)
+        }
+
+        await conn.sendMessage(
+          m.chat,
+          {
+            audio: fs.readFileSync(audioPath),
+            mimetype: "audio/mpeg",
+          },
+          { quoted: m }
+        )
+      }
+
+      await conn.sendMessage(m.chat, {
+        react: { text: "✅", key: m.key },
+      })
+
+    } catch (err) {
+      await conn.sendMessage(m.chat, {
+        react: { text: "❌", key: m.key },
+      })
+
+      m.reply("Gagal download:\n" + err.message)
+    }
+  },
+}

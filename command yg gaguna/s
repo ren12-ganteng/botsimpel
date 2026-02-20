@@ -1,0 +1,152 @@
+import fs from "fs"
+import config from "../config.js"
+
+export default {
+  command: ["menu", "help"],
+  
+  async execute(m, { conn, args }) {
+    // Load semua command buat ditampilin
+    const commands = {}
+    
+    for (const file of fs.readdirSync("./commands")) {
+      const cmd = (await import(`./${file}?update=${Date.now()}`)).default
+      if (!cmd.command) continue
+      
+      // Ambil command pertama aja buat display
+      const name = cmd.command[0]
+      commands[name] = cmd
+    }
+
+    // Kategorisasi command yang lebih detail
+    let menuText = `╭━━━━━━━━━━━━━━━╮
+┃  *BOT MENU*  
+╰━━━━━━━━━━━━━━━╯
+
+`
+
+    const categories = {
+      owner: [],
+      admin: [],
+      group: [],
+      downloader: [],
+      sticker: [],
+      converter: [],
+      general: []
+    }
+
+    // List command downloader
+    const downloaderCmds = ['ttmp3', 'ttslide', 'ttlive', 'tiktok', 'ig', 'fb', 'yt', 'ytmp3', 'ytmp4', 'twitter', 'spotify']
+    
+    // List command sticker
+    const stickerCmds = ['s', 'stiker', 'sticker', 'brat', 'bratvid', 'bratvideo']
+    
+    // List command converter
+    const converterCmds = ['tovid', 'toimg', 'tomp3', 'tomp4', 'topng']
+
+    for (const [name, cmd] of Object.entries(commands)) {
+      if (cmd.owner) {
+        categories.owner.push(name)
+      } else if (cmd.admin) {
+        categories.admin.push(name)
+      } else if (cmd.group) {
+        categories.group.push(name)
+      } else if (downloaderCmds.includes(name)) {
+        categories.downloader.push(name)
+      } else if (stickerCmds.includes(name)) {
+        categories.sticker.push(name)
+      } else if (converterCmds.includes(name)) {
+        categories.converter.push(name)
+      } else {
+        categories.general.push(name)
+      }
+    }
+
+    // Build menu text
+    if (categories.owner.length > 0) {
+      menuText += `*👑 OWNER ONLY*\n`
+      categories.owner.forEach(c => {
+        menuText += `  ${config.prefix}${c}\n`
+      })
+      menuText += `\n`
+    }
+
+    if (categories.admin.length > 0) {
+      menuText += `*🛡️ ADMIN ONLY*\n`
+      categories.admin.forEach(c => {
+        menuText += `  ${config.prefix}${c}\n`
+      })
+      menuText += `\n`
+    }
+
+    if (categories.group.length > 0) {
+      menuText += `*👥 GROUP ONLY*\n`
+      categories.group.forEach(c => {
+        menuText += `  ${config.prefix}${c}\n`
+      })
+      menuText += `\n`
+    }
+
+    if (categories.downloader.length > 0) {
+      menuText += `*📥 DOWNLOADER*\n`
+      categories.downloader.forEach(c => {
+        menuText += `  ${config.prefix}${c}\n`
+      })
+      menuText += `\n`
+    }
+
+    if (categories.sticker.length > 0) {
+      menuText += `*🎨 STICKER*\n`
+      categories.sticker.forEach(c => {
+        menuText += `  ${config.prefix}${c}\n`
+      })
+      menuText += `\n`
+    }
+
+    if (categories.converter.length > 0) {
+      menuText += `*🔄 CONVERTER*\n`
+      categories.converter.forEach(c => {
+        menuText += `  ${config.prefix}${c}\n`
+      })
+      menuText += `\n`
+    }
+
+    if (categories.general.length > 0) {
+      menuText += `*🌟 GENERAL*\n`
+      categories.general.forEach(c => {
+        menuText += `  ${config.prefix}${c}\n`
+      })
+      menuText += `\n`
+    }
+
+    menuText += `╭━━━━━━━━━━━━━━━╮
+┃  Prefix: ${config.prefix}
+╰━━━━━━━━━━━━━━━╯`
+
+    // Kirim dengan foto
+    try {
+      const imageBuffer = fs.readFileSync("./media/menu.jpg")
+      
+      await conn.sendMessage(m.chat, {
+        image: imageBuffer,
+        caption: menuText
+      })
+    } catch (err) {
+      // Kalo foto gagal, kirim text doang
+      await m.reply(menuText)
+    }
+
+    // Kirim audio (dengan try-catch biar ga error)
+    try {
+      const audioBuffer = fs.readFileSync("./media/menu.mp3")
+      
+      await conn.sendMessage(m.chat, {
+        audio: audioBuffer,
+        mimetype: "audio/mp4",
+        ptt: false
+      })
+    } catch (err) {
+      console.log("Audio error:", err.message)
+      // Skip audio kalo error
+    }
+  }
+}

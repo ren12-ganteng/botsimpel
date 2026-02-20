@@ -1,0 +1,243 @@
+/**
+ * Command: sticker / s / stiker
+ * Usage:
+ *   Kirim foto/video + caption .s        → jadi stiker
+ *   Reply foto/video dengan .s           → jadi stiker
+ *   Reply stiker dengan .s / .toimg      → jadi foto/video
+ *
+ * Dep: @whiskeysockets/baileys (sudah ada), ffmpeg (pkg install ffmpeg)
+ *
+ * Install ffmpeg di Termux:
+ *   pkg install ffmpeg
+ */
+
+import fs from "fs"
+import path from "path"
+import { tmpdir } from "os"
+import { exec } from "child_process"
+import { promisify } from "util"
+import { downloadMediaMessage } from "@whiskeysockets/baileys"
+
+const execAsync = promisify(exec)
+
+// ── Metadata stiker (opsional, muncul di info stiker) ──────────────────────
+const STICKER_PACK  = "Bot WA"
+const STICKER_AUTHOR = "made with ❤️"
+
+export default {
+  command: ["s", "stiker", "sticker", "toimg", "toimage", "tovid", "tovideo"],
+  description: "Foto/video → stiker | Stiker → foto/video",
+  usage: ".s (kirim/reply foto, video, atau stiker)",
+
+  async execute(m, { conn, args }) {
+    const cmdName = m.text.slice(1).trim().split(/ +/)[0].toLowerCase()
+
+    // Tentukan mode dari nama command
+    // toimg/toimage/tovid/tovideo = paksa convert stiker ke media
+    const forceToMedia = ["toimg", "toimage", "tovid", "tovideo"].includes(cmdName)
+
+    // ── Cari pesan yang ada media-nya ──────────────────────────────────────
+    // Bisa dari: reply, atau pesan itu sendiri
+    const quoted = m.message?.extendedTextMessage?.contextInfo?.quotedMessage
+    const msgContent = quoted || m.message
+
+    const mediaType = detectMediaType(msgContent)
+
+    if (!mediaType) {
+      return m.reply(
+        "❌ Ga ada media bro!\n\n" +
+        "Caranya:\n" +
+        "• Kirim foto/video + caption .s\n" +
+        "• Reply foto/video dengan .s\n" +
+        "• Reply stiker dengan .s atau .toimg"
+      )
+    }
+
+    const isSticker = mediaType === "sticker"
+
+    // ── Routing ───────────────────────────────────────────────────────────
+    if (isSticker || forceToMedia) {
+      // Stiker → Media
+      await stickerToMedia(m, conn, msgContent, mediaType)
+    } else {
+      // Foto/Video → Stiker
+      await mediaToSticker(m, conn, msgContent, mediaType)
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════
+// FOTO / VIDEO → STIKER
+// ════════════════════════════════════════════════════════════════════
+async function mediaToSticker(m, conn, msgContent, mediaType) {
+  await m.reply("⏳ Proses jadi stiker...")
+
+  const ts      = Date.now()
+  const inFile  = path.join(tmpdir(), `wa_stk_in_${ts}`)
+  const outWebp = path.join(tmpdir(), `wa_stk_${ts}.webp`)
+
+  try {
+    // Download media
+    const buffer = await downloadMedia(conn, m, msgContent, mediaType)
+    fs.writeFileSync(inFile, buffer)
+
+    if (mediaType === "image") {
+      // Foto → WebP statis
+      // -vf scale: paksa jadi 512x512 dengan padding (bukan crop)
+      await execAsync(
+        `ffmpeg -y -i "${inFile}" ` +
+        `-vf "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000" ` +
+        `-vcodec libwebp -lossless 0 -qscale 75 -preset default -loop 0 ` +
+        `-an -vsync 0 "${outWebp}"`,
+        { timeout: 30000 }
+      )
+    } else if (mediaType === "video" || mediaType === "gif") {
+      // Video/GIF → WebP animasi
+      // Batasi 3 detik & 15fps biar ukuran wajar
+      await execAsync(
+        `ffmpeg -y -i "${inFile}" -t 3 ` +
+        `-vf "fps=15,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000" ` +
+        `-vcodec libwebp -lossless 0 -qscale 75 -preset default -loop 0 ` +
+        `-an -vsync 0 "${outWebp}"`,
+        { timeout: 60000 }
+      )
+    }
+
+    if (!fs.existsSync(outWebp))
+      throw new Error("Konversi gagal, file webp tidak terbuat")
+
+    // Kirim sebagai stiker
+    await conn.sendMessage(m.chat, {
+      sticker: fs.readFileSync(outWebp),
+      ...(STICKER_PACK && {
+        // Metadata pack & author (opsional)
+        // Tidak semua WA client nampilin ini
+      })
+    }, { quoted: m })
+
+  } finally {
+    cleanup(inFile, outWebp)
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════
+// STIKER → FOTO / VIDEO
+// ════════════════════════════════════════════════════════════════════
+async function stickerToMedia(m, conn, msgContent, mediaType) {
+  await m.reply("⏳ Konversi stiker ke media...")
+
+  const ts      = Date.now()
+  const inWebp  = path.join(tmpdir(), `wa_stk_in_${ts}.webp`)
+  const outFile = path.join(tmpdir(), `wa_stk_out_${ts}`)
+
+  try {
+    const buffer = await downloadMedia(conn, m, msgContent, mediaType)
+    fs.writeFileSync(inWebp, buffer)
+
+    // Cek apakah stiker ini animasi (WebP animasi) atau statis
+    const { stdout: probeOut } = await execAsync(
+      `ffprobe -v quiet -print_format json -show_streams "${inWebp}"`,
+      { timeout: 10000 }
+    )
+    const probe   = JSON.parse(probeOut)
+    const streams = probe.streams || []
+    const nbFrames = parseInt(streams[0]?.nb_read_frames || streams[0]?.nb_frames || "1")
+    const isAnimated = nbFrames > 1
+
+    if (isAnimated) {
+      // WebP animasi → MP4 / GIF
+      const outMp4 = outFile + ".mp4"
+      await execAsync(
+        `ffmpeg -y -i "${inWebp}" -vf "scale=512:512:force_original_aspect_ratio=decrease" ` +
+        `-vcodec libx264 -pix_fmt yuv420p -movflags +faststart "${outMp4}"`,
+        { timeout: 30000 }
+      )
+
+      if (!fs.existsSync(outMp4)) throw new Error("Konversi animasi gagal")
+
+      await conn.sendMessage(m.chat, {
+        video: fs.readFileSync(outMp4),
+        mimetype: "video/mp4",
+        gifPlayback: true,   // tampil sebagai GIF looping di WA
+        caption: "🎞️ Stiker animasi"
+      }, { quoted: m })
+
+      cleanup(outMp4)
+
+    } else {
+      // WebP statis → PNG
+      const outPng = outFile + ".png"
+      await execAsync(
+        `ffmpeg -y -i "${inWebp}" "${outPng}"`,
+        { timeout: 15000 }
+      )
+
+      if (!fs.existsSync(outPng)) throw new Error("Konversi gambar gagal")
+
+      await conn.sendMessage(m.chat, {
+        image: fs.readFileSync(outPng),
+        caption: "🖼️ Stiker → foto"
+      }, { quoted: m })
+
+      cleanup(outPng)
+    }
+
+  } finally {
+    cleanup(inWebp)
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════
+// HELPERS
+// ════════════════════════════════════════════════════════════════════
+
+function detectMediaType(msg) {
+  if (!msg) return null
+  if (msg.imageMessage)          return "image"
+  if (msg.videoMessage)          return "video"
+  if (msg.stickerMessage)        return "sticker"
+  if (msg.documentMessage) {
+    const mime = msg.documentMessage.mimetype || ""
+    if (mime.startsWith("image/")) return "image"
+    if (mime.startsWith("video/")) return "video"
+  }
+  // GIF di WA dikirim sebagai videoMessage dengan gifPlayback = true
+  if (msg.videoMessage?.gifPlayback) return "gif"
+  return null
+}
+
+async function downloadMedia(conn, m, msgContent, mediaType) {
+  // downloadMediaMessage butuh message object yang benar
+  // Kalau quoted, bungkus ulang supaya formatnya kompatibel
+  const quoted = m.message?.extendedTextMessage?.contextInfo?.quotedMessage
+
+  let msgToDownload
+  if (quoted && msgContent === quoted) {
+    // Bungkus quoted message supaya downloadMediaMessage bisa prosesnya
+    msgToDownload = {
+      key: {
+        remoteJid: m.chat,
+        id: m.message.extendedTextMessage.contextInfo.stanzaId,
+        fromMe: false,
+      },
+      message: quoted,
+    }
+  } else {
+    msgToDownload = m
+  }
+
+  const buffer = await downloadMediaMessage(
+    msgToDownload,
+    "buffer",
+    {},
+    { logger: console, reuploadRequest: conn.updateMediaMessage }
+  )
+
+  return buffer
+}
+
+function cleanup(...files) {
+  for (const f of files) {
+    try { if (f && fs.existsSync(f)) fs.unlinkSync(f) } catch {}
+  }
+}

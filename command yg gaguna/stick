@@ -1,0 +1,75 @@
+import { downloadMediaMessage } from "@whiskeysockets/baileys"
+import { writeFile, unlink, readFile } from "fs/promises"
+import { exec } from "child_process"
+import { promisify } from "util"
+
+const execPromise = promisify(exec)
+
+export default {
+  command: ["s", "stiker", "sticker"],
+  
+  async execute(m, { conn }) {
+    const quoted = m.message?.extendedTextMessage?.contextInfo?.quotedMessage
+    const msg = quoted || m.message
+
+    // cek ada image/video ga
+    const imageMessage = msg?.imageMessage
+    const videoMessage = msg?.videoMessage
+
+    if (!imageMessage && !videoMessage) {
+      return m.reply("kirim/reply gambar/video dengan caption .s")
+    }
+
+    // validasi video max 10 detik
+    if (videoMessage?.seconds > 10) {
+      return m.reply("video max 10 detik jir")
+    }
+
+    try {
+      m.reply("⏳ bikin stiker...")
+
+      // download media
+      const buffer = await downloadMediaMessage(
+        { message: msg },
+        "buffer",
+        {}
+      )
+
+      const isVideo = !!videoMessage
+      const inputPath = `./temp_${Date.now()}.${isVideo ? "mp4" : "jpg"}`
+      const outputPath = `./sticker_${Date.now()}.webp`
+
+      await writeFile(inputPath, buffer)
+
+      // convert pake ffmpeg termux
+      if (isVideo) {
+        // animated sticker
+        await execPromise(
+          `ffmpeg -i ${inputPath} -vf "scale=512:512:force_original_aspect_ratio=decrease,fps=15" -c:v libwebp -qscale 75 -preset default -loop 0 -an -vsync 0 ${outputPath}`
+        )
+      } else {
+        // static sticker
+        await execPromise(
+          `ffmpeg -i ${inputPath} -vf "scale=512:512:force_original_aspect_ratio=decrease" -c:v libwebp -qscale 75 ${outputPath}`
+        )
+      }
+
+      // baca hasil
+      const sticker = await readFile(outputPath)
+
+      // kirim sticker
+      await conn.sendMessage(m.chat, {
+        sticker: sticker,
+        mimetype: "image/webp"
+      })
+
+      // hapus temp files
+      await unlink(inputPath)
+      await unlink(outputPath)
+
+    } catch (e) {
+      console.error(e)
+      m.reply("gagal bikin stiker jir, coba lagi")
+    }
+  }
+}

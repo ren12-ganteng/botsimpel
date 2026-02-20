@@ -1,0 +1,103 @@
+import axios from "axios"
+
+export default {
+  command: ["ttslide", "tiktokslide", "ttimg"],
+  
+  async execute(m, { conn, args }) {
+    if (args.length === 0) {
+      return m.reply("Kirim link TikTok slideshow nya dong!\n\nContoh: .ttslide https://vt.tiktok.com/xxxxx")
+    }
+
+    const url = args[0]
+    
+    if (!url.includes("tiktok.com")) {
+      return m.reply("Link nya bukan dari TikTok bro!")
+    }
+
+    await m.reply("⏳ Tunggu bentar, lagi download slideshow...")
+
+    try {
+      // API untuk download TikTok slideshow
+      const api = `https://api.tiklydown.eu.org/api/download?url=${encodeURIComponent(url)}`
+      
+      const response = await axios.get(api)
+      const data = response.data
+
+      if (!data.images || data.images.length === 0) {
+        return m.reply("Ini bukan TikTok slideshow bro! Mungkin video biasa?\n\nCoba pake .tiktok aja buat download video.")
+      }
+
+      // Info TikTok
+      const caption = `*TIKTOK SLIDESHOW*
+
+📝 Title: ${data.title || "Tidak ada judul"}
+👤 Author: ${data.author?.nickname || "Unknown"}
+🖼️ Total: ${data.images.length} foto
+🎵 Music: ${data.music || "Unknown"}
+
+_Download by Bot_`
+
+      await m.reply(caption)
+
+      // Kirim semua foto
+      for (let i = 0; i < data.images.length; i++) {
+        const imageUrl = data.images[i]
+        
+        try {
+          const imageBuffer = await axios.get(imageUrl, { responseType: 'arraybuffer' })
+          
+          await conn.sendMessage(m.chat, {
+            image: Buffer.from(imageBuffer.data),
+            caption: `Foto ${i + 1}/${data.images.length}`
+          }, { quoted: m })
+          
+          // Delay biar ga spam
+          await new Promise(resolve => setTimeout(resolve, 1000))
+        } catch (err) {
+          console.log(`Gagal kirim foto ${i + 1}:`, err.message)
+        }
+      }
+
+      await m.reply("✅ Semua foto berhasil dikirim!")
+
+    } catch (error) {
+      console.log(error)
+      
+      // Fallback ke API lain
+      try {
+        const api2 = `https://api.agatz.xyz/api/tiktok?url=${encodeURIComponent(url)}`
+        const res2 = await axios.get(api2)
+        
+        if (res2.data && res2.data.data && res2.data.data.images && res2.data.data.images.length > 0) {
+          const images = res2.data.data.images
+          
+          await m.reply(`✅ Ditemukan ${images.length} foto, tunggu bentar...`)
+          
+          for (let i = 0; i < images.length; i++) {
+            const imageUrl = images[i]
+            
+            try {
+              const imageBuffer = await axios.get(imageUrl, { responseType: 'arraybuffer' })
+              
+              await conn.sendMessage(m.chat, {
+                image: Buffer.from(imageBuffer.data),
+                caption: `Foto ${i + 1}/${images.length}`
+              }, { quoted: m })
+              
+              await new Promise(resolve => setTimeout(resolve, 1000))
+            } catch (err) {
+              console.log(`Gagal kirim foto ${i + 1}:`, err.message)
+            }
+          }
+          
+          await m.reply("✅ Semua foto berhasil dikirim!")
+        } else {
+          throw new Error("No images found")
+        }
+      } catch (err2) {
+        console.log(err2)
+        m.reply("❌ Gagal download slideshow bro!\n\nPastikan:\n1. Link nya bener\n2. TikTok nya emang slideshow (bukan video)\n3. Coba link lain")
+      }
+    }
+  }
+}

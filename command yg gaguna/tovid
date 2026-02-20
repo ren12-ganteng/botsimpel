@@ -1,0 +1,77 @@
+import fs from "fs"
+import { exec } from "child_process"
+import { promisify } from "util"
+import {
+  downloadContentFromMessage,
+  getContentType
+} from "@whiskeysockets/baileys"
+
+const execAsync = promisify(exec)
+
+export default {
+  command: ["tovideo", "tovid"],
+
+  async execute(m, { conn }) {
+    const quotedMsg =
+      m.message?.extendedTextMessage?.contextInfo?.quotedMessage
+
+    if (!quotedMsg) {
+      return m.reply("reply stiker animated dulu jir")
+    }
+
+    const type = getContentType(quotedMsg)
+
+    if (type !== "stickerMessage") {
+      return m.reply("itu bukan stiker jir")
+    }
+
+    if (!quotedMsg.stickerMessage.isAnimated) {
+      return m.reply("itu stiker static, ga bisa jadi video")
+    }
+
+    try {
+      await m.reply("⏳ *ᴍᴇᴍᴘʀᴏsᴇs...*\n\n> WebP → MP4...")
+
+      const stream = await downloadContentFromMessage(
+        quotedMsg.stickerMessage,
+        "sticker"
+      )
+
+      let buffer = Buffer.from([])
+      for await (const chunk of stream) {
+        buffer = Buffer.concat([buffer, chunk])
+      }
+
+      // 🔥 cek ukuran buffer dulu
+      if (buffer.length < 1000) {
+        return m.reply("webp rusak / kosong jir")
+      }
+
+      const base = Date.now()
+      const webp = `./${base}.webp`
+      const mp4 = `./${base}.mp4`
+
+      fs.writeFileSync(webp, buffer)
+
+      // 🔥 tambahin analyzeduration & probesize
+      await execAsync(
+        `ffmpeg -analyzeduration 100M -probesize 100M -ignore_loop 0 -i ${webp} -movflags faststart -pix_fmt yuv420p -vf "scale=512:-1:flags=lanczos,pad=ceil(iw/2)*2:ceil(ih/2)*2" ${mp4}`
+      )
+
+      const videoBuffer = fs.readFileSync(mp4)
+
+      await conn.sendMessage(m.chat, {
+        video: videoBuffer,
+        caption: "nih jadi video",
+        gifPlayback: true
+      })
+
+      fs.unlinkSync(webp)
+      fs.unlinkSync(mp4)
+
+    } catch (err) {
+      console.log(err)
+      m.reply("convert gagal, kemungkinan stickernya bukan animated asli")
+    }
+  }
+}

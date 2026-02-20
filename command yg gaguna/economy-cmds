@@ -1,0 +1,112 @@
+import { getUser, canDaily, claimDaily, buyLimit, getLeaderboard } from "../lib/economy.js"
+
+export const balance = {
+  command: ["balance", "bal", "coin", "coins"],
+  
+  async execute(m, { conn, args }) {
+    const userId = m.key.participant || m.key.remoteJid
+    const userData = getUser(userId)
+    
+    let msg = "*💰 YOUR BALANCE*\n\n"
+    msg += "👤 User: @" + userId.split('@')[0] + "\n"
+    msg += "💎 Coins: " + userData.coins + "\n"
+    msg += "⚡ Limit: " + userData.limit + "\n\n"
+    msg += "*📝 Commands:*\n"
+    msg += ".daily - Claim 100 coins\n"
+    msg += ".buylimit <amount> - Beli limit (50 coins/limit)\n"
+    msg += ".susunkata - Main game (+20 coins)"
+    
+    await conn.sendMessage(m.chat, {
+      text: msg,
+      mentions: [userId]
+    })
+  }
+}
+
+export const daily = {
+  command: ["daily", "claim"],
+  
+  async execute(m, { conn, args }) {
+    const userId = m.key.participant || m.key.remoteJid
+    const check = canDaily(userId)
+    
+    if (!check.available) {
+      return m.reply("⏱️ Daily sudah di-claim!\n\nCooldown: " + check.cooldown)
+    }
+    
+    const claimed = claimDaily(userId)
+    const userData = getUser(userId)
+    
+    return m.reply("✅ *DAILY CLAIMED!*\n\n" +
+      "💰 +" + claimed + " coins\n" +
+      "💎 Total: " + userData.coins + " coins\n\n" +
+      "Come back tomorrow!")
+  }
+}
+
+export const buylimitCmd = {
+  command: ["buylimit", "belilimit"],
+  
+  async execute(m, { conn, args }) {
+    const amount = parseInt(args[0])
+    
+    if (!amount || amount < 1) {
+      return m.reply("*🛒 BUY LIMIT*\n\n" +
+        "*Harga:* 50 coins = 1 limit\n\n" +
+        "*Cara pake:*\n" +
+        ".buylimit <jumlah>\n\n" +
+        "*Contoh:*\n" +
+        ".buylimit 5\n" +
+        "(Beli 5 limit = 250 coins)")
+    }
+    
+    const userId = m.key.participant || m.key.remoteJid
+    const result = buyLimit(userId, amount)
+    
+    if (!result.success) {
+      const userData = getUser(userId)
+      const needed = (amount * 50) - userData.coins
+      
+      return m.reply("❌ " + result.reason + "\n\n" +
+        "💎 Coin lu: " + userData.coins + "\n" +
+        "💰 Butuh: " + (amount * 50) + " coins\n" +
+        "📉 Kurang: " + needed + " coins\n\n" +
+        "Main game buat dapetin coin!")
+    }
+    
+    return m.reply("✅ *LIMIT PURCHASED!*\n\n" +
+      "⚡ +" + amount + " limit\n" +
+      "💰 -" + result.cost + " coins\n" +
+      "⚡ Total limit: " + result.newLimit + "\n\n" +
+      "Sekarang bisa pake " + amount + " command lagi!")
+  }
+}
+
+export const leaderboard = {
+  command: ["leaderboard", "lb", "top"],
+  
+  async execute(m, { conn, args }) {
+    const lb = getLeaderboard("coins", 10)
+    
+    if (lb.length === 0) {
+      return m.reply("📊 Leaderboard masih kosong!")
+    }
+    
+    let msg = "*🏆 LEADERBOARD*\n\n"
+    
+    lb.forEach((user, i) => {
+      const medal = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : (i + 1) + "."
+      msg += medal + " @" + user.user + "\n"
+      msg += "   💎 " + user.coins + " coins | ⚡ " + user.limit + " limit\n\n"
+    })
+    
+    const mentions = lb.map(u => u.user + "@s.whatsapp.net")
+    
+    await conn.sendMessage(m.chat, {
+      text: msg,
+      mentions: mentions
+    })
+  }
+}
+
+export default [balance, daily, buylimitCmd, leaderboard]
